@@ -1,0 +1,19 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: pessoa-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/pessoa_db}
+    username: ${DB_USER:pessoa_user}
+    password: ${DB_PASSWORD:pessoa}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate   # quem cria o schema é o Flyway; o Hibernate só confere
+
+outbox:
+  limpeza:
+    retencao: ${OUTBOX_RETENCAO:1h}
+    intervalo: ${OUTBOX_INTERVALO:1m}

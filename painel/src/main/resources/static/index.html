@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outbox ao vivo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="painel.css">
+</head>
+<body>
+<header>
+  <div class="onde">
+    <h1 id="cenario">Aguardando um cenário</h1>
+    <p id="passo">Rode, por exemplo, scripts/cenario-1-caminho-feliz.sh</p>
+  </div>
+  <div class="controles">
+    <span id="modo" role="status"></span>
+    <button id="pausar">Pausar</button>
+    <label>Velocidade
+      <select id="velocidade">
+        <option value="1">Tempo real</option>
+        <option value="0.5">1/2</option>
+        <option value="0.25">1/4</option>
+        <option value="0.1">1/10</option>
+      </select>
+    </label>
+    <label>Replay
+      <select id="replay"><option value="">Escolha uma execução</option></select>
+    </label>
+    <button id="aovivo">Ir para o ao vivo</button>
+  </div>
+</header>
+
+<main>
+  <section class="fluxo" aria-label="Fluxograma">
+    <svg id="diagrama" viewBox="0 0 1400 560" role="img" aria-label="Fluxo das mensagens entre os componentes"></svg>
+    <ul class="legenda">
+      <li><i class="bola transito">•</i> em trânsito</li>
+      <li><i class="bola processada">✓</i> processada</li>
+      <li><i class="bola duplicada">=</i> duplicada ou ignorada</li>
+      <li><i class="bola retry">↻</i> falha</li>
+      <li><i class="bola dlt">!</i> DLT</li>
+      <li><i class="bola rollback">✕</i> rollback</li>
+      <li class="nota">×N em uma seta: rajada agrupada</li>
+    </ul>
+  </section>
+
+  <section class="colunas">
+    <div class="cartao">
+      <h2>Passos do cenário</h2>
+      <ol id="passos"></ol>
+    </div>
+    <div class="cartao">
+      <h2>Mensagens <small id="contagem"></small></h2>
+      <table>
+        <thead><tr><th>Desfecho</th><th>Tipo</th><th>Chave</th><th>Posição no Kafka</th></tr></thead>
+        <tbody id="mensagens"></tbody>
+      </table>
+    </div>
+    <div class="cartao">
+      <h2>Detalhe</h2>
+      <div id="detalhe"><p class="vazio">Clique em uma mensagem para ver o caminho, os headers e o corpo.</p></div>
+    </div>
+  </section>
+</main>
+<script src="painel.js"></script>
+</body>
+</html>

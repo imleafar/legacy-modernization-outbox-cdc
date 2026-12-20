@@ -1,0 +1,34 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: cadastro-consumer
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/cadastro_db}
+    username: ${DB_USER:cadastro_user}
+    password: ${DB_PASSWORD:cadastro}
+    hikari:
+      connection-timeout: 5000   # banco fora do ar: falha rápido e deixa o backoff agir
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:localhost:9092}
+    consumer:
+      group-id: cadastro-consumer
+      enable-auto-commit: false      # o cliente Kafka não confirma nada sozinho
+      auto-offset-reset: earliest    # grupo novo começa do início: não perde eventos antigos
+    producer:
+      acks: all                      # só usado para a DLT
+    listener:
+      ack-mode: manual_immediate     # o offset só anda quando o código chama ack.acknowledge()
+      concurrency: 3                 # uma thread por partição: um retry não segura as outras
+
+cadastro:
+  topico: outbox.event.Pessoa
+  topico-legado: legado.public.tb_pes
+  retry:
+    intervalo-inicial: 1s
+    tentativas: 3   # retentativas além da primeira entrega (só para erros inesperados)

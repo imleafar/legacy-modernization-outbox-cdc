@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Agregador: só serve para rodar "./mvnw test" nos dois serviços. Cada um é independente. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>poc</groupId>
+  <artifactId>transactional-outbox</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>pessoa-service</module>
+    <module>cadastro-consumer</module>
+    <module>painel</module>
+  </modules>
+</project>
