@@ -2,6 +2,10 @@
 
 [![CI](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml/badge.svg)](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml) ![Java 25](https://img.shields.io/badge/Java-25-orange) ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F) ![Kafka](https://img.shields.io/badge/Kafka-4.3%20KRaft-231F20) ![Debezium](https://img.shields.io/badge/Debezium-3.7-91D443) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 
+![Live dashboard: real messages flowing from the services through Debezium and Kafka to the consumer, including invalid ones going to the DLT](docs/dashboard-demo.gif)
+
+*The live dashboard at 1/4 speed: scenario 1 (create, update, remove a person) followed by scenario 5 (two invalid messages go to the dead letter topic, the valid one is processed).*
+
 ## The challenge
 
 Every successful system eventually becomes legacy. One day it has a database nobody is allowed to touch, columns like `nm_pes` and `st_reg`, rules hidden in triggers and a queue of other systems depending on it. Rewriting everything at once and flipping the switch over a weekend is the shortest road to disaster.
