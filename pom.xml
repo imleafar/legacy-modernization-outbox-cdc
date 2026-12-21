@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Agregador: só serve para rodar "./mvnw test" nos dois serviços. Cada um é independente. -->
+<!-- Aggregator: only used to run "./mvnw test" across all modules. Each one is independent. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <groupId>poc</groupId>
@@ -7,8 +7,8 @@
   <version>1.0.0</version>
   <packaging>pom</packaging>
   <modules>
-    <module>pessoa-service</module>
-    <module>cadastro-consumer</module>
-    <module>painel</module>
+    <module>person-service</module>
+    <module>registry-consumer</module>
+    <module>dashboard</module>
   </modules>
 </project>

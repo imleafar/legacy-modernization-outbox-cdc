@@ -1,17 +1,17 @@
--- Infraestrutura apenas: roles e databases.
--- As tabelas pertencem às aplicações e são criadas pelo Flyway de cada uma.
+-- Infrastructure only: roles and databases.
+-- Tables belong to the applications and are created by each one's Flyway migrations.
 
-CREATE ROLE pessoa_user   LOGIN PASSWORD 'pessoa';
-CREATE ROLE cadastro_user LOGIN PASSWORD 'cadastro';
--- REPLICATION permite abrir um replication slot. O SELECT na outbox é dado pelo
--- Flyway do pessoa-service, que é o dono da tabela.
+CREATE ROLE person_user   LOGIN PASSWORD 'person';
+CREATE ROLE registry_user LOGIN PASSWORD 'registry';
+-- REPLICATION allows opening a replication slot. SELECT on the outbox is granted by
+-- person-service's Flyway, since it owns the table.
 CREATE ROLE debezium      LOGIN REPLICATION PASSWORD 'debezium';
 
-CREATE DATABASE pessoa_db   OWNER pessoa_user;
-CREATE DATABASE cadastro_db OWNER cadastro_user;
+CREATE DATABASE person_db   OWNER person_user;
+CREATE DATABASE registry_db OWNER registry_user;
 
--- Por padrão qualquer role conecta em qualquer database. Fechamos isso para que a
--- única integração possível entre os serviços seja o Kafka.
-REVOKE CONNECT ON DATABASE pessoa_db   FROM PUBLIC;
-REVOKE CONNECT ON DATABASE cadastro_db FROM PUBLIC;
-GRANT  CONNECT ON DATABASE pessoa_db   TO debezium;
+-- By default any role can connect to any database. We close that so the only possible
+-- integration between the services is Kafka.
+REVOKE CONNECT ON DATABASE person_db   FROM PUBLIC;
+REVOKE CONNECT ON DATABASE registry_db FROM PUBLIC;
+GRANT  CONNECT ON DATABASE person_db   TO debezium;

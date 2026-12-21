@@ -1,0 +1,34 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: registry-consumer
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/registry_db}
+    username: ${DB_USER:registry_user}
+    password: ${DB_PASSWORD:registry}
+    hikari:
+      connection-timeout: 5000   # database down: fail fast and let the backoff do its job
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:localhost:9092}
+    consumer:
+      group-id: registry-consumer
+      enable-auto-commit: false      # the Kafka client never commits on its own
+      auto-offset-reset: earliest    # a new group starts from the beginning: no old events lost
+    producer:
+      acks: all                      # only used for the DLT
+    listener:
+      ack-mode: manual_immediate     # the offset only moves when the code calls ack.acknowledge()
+      concurrency: 3                 # one thread per partition: a retry does not hold the others
+
+registry:
+  topic: outbox.event.Person
+  legacy-topic: legacy.public.tb_pes
+  retry:
+    initial-interval: 1s
+    attempts: 3   # retries beyond the first delivery (unexpected errors only)

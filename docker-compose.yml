@@ -1,13 +1,13 @@
 name: outbox-poc
 
 services:
-  # Uma instância, dois databases isolados por usuário (ver infra/postgres/01-init.sql).
+  # One instance, separate databases isolated per user (see infra/postgres/01-init.sql).
   postgres:
     image: postgres:16.16-alpine
     command:
       - postgres
       - -c
-      - wal_level=logical          # sem isto não existe decodificação lógica, logo não existe CDC
+      - wal_level=logical          # without this there is no logical decoding, hence no CDC
       - -c
       - max_replication_slots=4
       - -c
@@ -19,12 +19,12 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      # -h força TCP: durante os scripts de init o servidor só atende via socket
+      # -h forces TCP: while the init scripts run, the server only listens on the socket
       test: ["CMD-SHELL", "pg_isready -h localhost -U postgres"]
       interval: 5s
       retries: 20
 
-  # KRaft: o mesmo processo é broker e controller, sem Zookeeper.
+  # KRaft: the same process is broker and controller, no ZooKeeper.
   kafka:
     image: apache/kafka:4.3.2
     ports: ["9092:9092"]
@@ -32,19 +32,19 @@ services:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      # INTERNO: containers (kafka:19092). HOST: ferramentas na sua máquina (localhost:9092).
-      KAFKA_LISTENERS: INTERNO://:19092,HOST://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNO://kafka:19092,HOST://localhost:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNO:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNO
+      # INTERNAL: containers (kafka:19092). HOST: tools on your machine (localhost:9092).
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      # Broker único: todos os fatores de replicação precisam ser 1.
+      # Single broker: every replication factor must be 1.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      # Tópicos são criados de propósito (kafka-init); um nome digitado errado deve falhar.
+      # Topics are created on purpose (kafka-init); a mistyped name must fail.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     volumes:
       - kafka-data:/var/lib/kafka/data
@@ -59,8 +59,8 @@ services:
     depends_on:
       kafka: { condition: service_healthy }
     volumes:
-      - ./infra/kafka/criar-topicos.sh:/criar-topicos.sh:ro
-    entrypoint: ["/bin/bash", "/criar-topicos.sh"]
+      - ./infra/kafka/create-topics.sh:/create-topics.sh:ro
+    entrypoint: ["/bin/bash", "/create-topics.sh"]
 
   connect:
     image: quay.io/debezium/connect:3.7.1.Final
@@ -72,9 +72,9 @@ services:
       BOOTSTRAP_SERVERS: kafka:19092
       GROUP_ID: connect-outbox-poc
       CONFIG_STORAGE_TOPIC: connect.configs
-      OFFSET_STORAGE_TOPIC: connect.offsets     # aqui fica a posição do WAL já lida
+      OFFSET_STORAGE_TOPIC: connect.offsets     # the WAL position already read lives here
       STATUS_STORAGE_TOPIC: connect.status
-      # Permite usar ${env:VAR} nos JSONs de conector, sem senha no arquivo.
+      # Allows ${env:VAR} in the connector JSONs, keeping passwords out of the files.
       CONNECT_CONFIG_PROVIDERS: env
       CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
       DEBEZIUM_DB_PASSWORD: debezium
@@ -94,46 +94,46 @@ services:
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
 
-  pessoa-service:
-    build: ./pessoa-service
+  person-service:
+    build: ./person-service
     depends_on:
       postgres: { condition: service_healthy }
     ports: ["8081:8081"]
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/pessoa_db
-      OUTBOX_RETENCAO: ${OUTBOX_RETENCAO:-1h}
-      OUTBOX_INTERVALO: ${OUTBOX_INTERVALO:-1m}
+      DB_URL: jdbc:postgresql://postgres:5432/person_db
+      OUTBOX_RETENTION: ${OUTBOX_RETENTION:-1h}
+      OUTBOX_INTERVAL: ${OUTBOX_INTERVAL:-1m}
     healthcheck:
-      # A imagem JRE não traz curl/wget: usamos o /dev/tcp do bash.
+      # The JRE image ships without curl/wget: we use bash's /dev/tcp.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8081; printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '\"UP\"' <&3"]
       interval: 5s
       retries: 30
 
-  cadastro-consumer:
-    build: ./cadastro-consumer
+  registry-consumer:
+    build: ./registry-consumer
     depends_on:
       postgres: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
     ports: ["8082:8082"]
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/cadastro_db
+      DB_URL: jdbc:postgresql://postgres:5432/registry_db
       KAFKA_SERVERS: kafka:19092
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8082; printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '\"UP\"' <&3"]
       interval: 5s
       retries: 30
 
-  # Painel visual (http://localhost:8084). Só observa; a POC funciona igual sem ele.
-  painel:
-    build: ./painel
+  # Live dashboard (http://localhost:8084). It only observes; the POC works the same without it.
+  dashboard:
+    build: ./dashboard
     depends_on:
       postgres: { condition: service_healthy }
       kafka-init: { condition: service_completed_successfully }
-    ports: ["127.0.0.1:8084:8084"]   # só esta máquina
+    ports: ["127.0.0.1:8084:8084"]   # this machine only
     environment:
-      COMPOSE_PROJETO: outbox-poc
+      COMPOSE_PROJECT: outbox-poc
     volumes:
-      # ATENÇÃO: o socket dá controle total do Docker, mesmo com :ro. Só para POC local.
+      # WARNING: the socket grants full control of Docker, even with :ro. Local POC only.
       - /var/run/docker.sock:/var/run/docker.sock:ro
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8084; printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '\"UP\"' <&3"]

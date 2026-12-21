@@ -8,8 +8,8 @@
     "database.port": "5432",
     "database.user": "debezium",
     "database.password": "${env:DEBEZIUM_DB_PASSWORD}",
-    "database.dbname": "pessoa_db",
-    "topic.prefix": "pessoa",
+    "database.dbname": "person_db",
+    "topic.prefix": "person",
 
     "plugin.name": "pgoutput",
     "slot.name": "outbox_slot",

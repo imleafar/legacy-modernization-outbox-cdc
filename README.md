@@ -1,248 +1,245 @@
-# Modernizando um legado sem desligá-lo: Transactional Outbox + CDC com Debezium e Kafka
+# Modernizing a legacy system without switching it off: Transactional Outbox + CDC with Debezium and Kafka
 
 [![CI](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml/badge.svg)](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml) ![Java 25](https://img.shields.io/badge/Java-25-orange) ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F) ![Kafka](https://img.shields.io/badge/Kafka-4.3%20KRaft-231F20) ![Debezium](https://img.shields.io/badge/Debezium-3.7-91D443) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 
-## O desafio
+## The challenge
 
-Todo sistema que dá certo vira legado. Um dia ele tem um banco que ninguém pode alterar, colunas como `nm_pes` e `st_reg`, regras escondidas em triggers e uma fila de sistemas dependendo dele. Reescrever tudo de uma vez e virar a chave num fim de semana é o caminho mais curto para o desastre.
+Every successful system eventually becomes legacy. One day it has a database nobody is allowed to touch, columns like `nm_pes` and `st_reg`, rules hidden in triggers and a queue of other systems depending on it. Rewriting everything at once and flipping the switch over a weekend is the shortest road to disaster.
 
-A alternativa é o padrão **Strangler Fig**: o sistema novo nasce **ao lado** do antigo, assume uma responsabilidade por vez, e o legado vai ficando obsoleto até poder ser desligado sem ninguém perceber. Na prática isso levanta perguntas difíceis:
+The alternative is the **Strangler Fig** pattern: the new system grows **alongside** the old one, takes over one responsibility at a time, and the legacy gradually becomes obsolete until it can be switched off without anyone noticing. In practice that raises hard questions:
 
-- Como o sistema novo fica sabendo do que acontece no legado, **sem mexer no código do legado**?
-- Como o sistema novo publica os próprios eventos **sem escrita dupla** (gravar no banco e no broker e torcer para os dois darem certo)?
-- Como impedir que o modelo antigo (`tb_pes`, `st_reg='I'`) contamine o modelo novo?
-- O que acontece quando o consumidor cai, a mensagem chega duplicada, fora de ordem, ou o legado renomeia uma coluna?
+- How does the new system learn what happens in the legacy one **without changing the legacy code**?
+- How does the new system publish its own events **without a dual write** (writing to the database and to the broker and hoping both succeed)?
+- How do you keep the old model (`tb_pes`, `st_reg='I'`) from leaking into the new one?
+- What happens when the consumer goes down, a message arrives twice or out of order, or the legacy renames a column?
 
-Este projeto é a minha resposta prática a essas perguntas: um ambiente completo em Docker, com **cenários automatizados que provam (ou derrubam) cada garantia** e um painel que mostra as mensagens reais atravessando o sistema.
+This project is my hands-on answer to those questions: a complete Docker environment with **automated scenarios that prove (or break) each guarantee**, and a live dashboard that shows real messages flowing through the system.
 
-## A estratégia
+## The strategy
 
 ```text
-   ANTES                      TRANSIÇÃO (este projeto)                    DEPOIS
-┌─────────┐        ┌─────────┐  CDC de tabela   ┌──────────────┐      ┌──────────────┐
-│ Legado  │        │ Legado  │ ───────────────▶ │              │      │              │
-│ tb_pes  │   ──▶  │ tb_pes  │                  │  cadastro    │ ──▶  │  cadastro    │
+   BEFORE                     TRANSITION (this project)                   AFTER
+┌─────────┐        ┌─────────┐   table CDC      ┌──────────────┐      ┌──────────────┐
+│ Legacy  │        │ Legacy  │ ───────────────▶ │              │      │              │
+│ tb_pes  │   ──▶  │ tb_pes  │                  │  registry    │ ──▶  │  registry    │
 └─────────┘        └─────────┘                  │  (ACL)       │      │              │
-                   ┌─────────┐  Outbox + CDC    │              │      │              │
-                   │ pessoa- │ ───────────────▶ │              │      │              │
+                   ┌─────────┐  outbox + CDC    │              │      │              │
+                   │ person- │ ───────────────▶ │              │      │              │
                    │ service │                  └──────────────┘      └──────────────┘
-                   └─────────┘                                         legado desligado
+                   └─────────┘                                         legacy switched off
 ```
 
-1. **Ler o legado sem tocá-lo.** O Debezium lê o WAL do banco legado (CDC de tabela) e publica cada mudança no Kafka. Zero linhas alteradas no sistema antigo.
-2. **Isolar o modelo antigo numa Anti-Corruption Layer.** O `cadastro-consumer` traduz `tb_pes` para o modelo novo (`TradutorLegado`). Só a ACL sabe que `st_reg='I'` significa exclusão.
-3. **Construir o sistema novo do jeito certo.** O `pessoa-service` grava o dado e o evento **na mesma transação** (Transactional Outbox). O Debezium publica a partir da outbox, com contrato explícito e versionado.
-4. **Desligar o legado quando ninguém mais depender dele.** Como o consumidor já aceita as duas fontes com as mesmas garantias (idempotência, ordem, DLT), a troca de fonte é uma decisão de negócio, não uma migração arriscada.
+1. **Read the legacy without touching it.** Debezium reads the legacy database's WAL (table CDC) and publishes every change to Kafka. Zero lines changed in the old system.
+2. **Isolate the old model in an Anti-Corruption Layer.** `registry-consumer` translates `tb_pes` into the new model (`LegacyTranslator`). Only the ACL knows that `st_reg='I'` means deletion.
+3. **Build the new system the right way.** `person-service` writes the data and the event **in the same transaction** (Transactional Outbox). Debezium publishes from the outbox, with an explicit, versioned contract.
+4. **Switch the legacy off once nobody depends on it.** Since the consumer already accepts both sources with the same guarantees (idempotency, ordering, DLT), changing the source is a business decision, not a risky migration.
 
-## O que eu aprendi
+## What I learned
 
-- **Escrita dupla é o bug que não aparece em teste unitário.** Outbox + CDC elimina o problema na raiz: a decodificação lógica do PostgreSQL só entrega o que foi commitado.
-- **"Exatamente uma vez" é marketing; "pelo menos uma vez + idempotência" é engenharia.** O `event_id` gravado na mesma transação do dado transforma reentrega em efeito único.
-- **CDC de tabela transfere o custo do produtor para cada consumidor.** O schema físico vira contrato: no cenário 9, renomear uma coluna no legado manda a mensagem para a DLT.
-- **Nem toda falha é igual.** Mensagem intraduzível vai para a DLT na hora; banco fora do ar espera com retry infinito, para não jogar mensagem boa fora.
-- **Infraestrutura tem armadilhas silenciosas**: slot de replicação parado enche o disco, produtor ocioso sem heartbeat retém WAL de outros bancos.
+- **Dual write is the bug that never shows up in a unit test.** Outbox + CDC removes the problem at the root: PostgreSQL logical decoding only delivers what was committed.
+- **"Exactly once" is marketing; "at least once + idempotency" is engineering.** The `event_id` written in the same transaction as the data turns redelivery into a single effect.
+- **Table CDC moves the cost from the producer to every consumer.** The physical schema becomes the contract: in scenario 9, renaming a column in the legacy sends the message to the DLT.
+- **Not every failure is the same.** An untranslatable message goes to the DLT immediately; a database outage waits with unlimited retries, so good messages are never thrown away.
+- **Infrastructure has silent traps**: a stalled replication slot fills the disk, and an idle producer without a heartbeat retains WAL from other databases.
 
-O resto deste README é o manual técnico: como subir, os cenários, o que a POC prova e o que ela **não** prova.
+The rest of this README is the technical manual: how to run it, the scenarios, what the POC proves and what it does **not** prove.
 
-## Arquitetura
+## Architecture
 
-Um serviço grava o dado de negócio e o evento **na mesma transação**. O Debezium lê o evento no WAL do PostgreSQL e o publica no Kafka. Outro serviço, com banco e modelo próprios, consome e aplica de forma idempotente.
+One service writes the business data and the event **in the same transaction**. Debezium reads the event from the PostgreSQL WAL and publishes it to Kafka. Another service, with its own database and model, consumes it and applies it idempotently.
 
 ```mermaid
 flowchart LR
-    cliente([Cliente]) -->|POST / PUT / DELETE| ps[pessoa-service]
-    subgraph pessoa_db
-        p[(pessoa)]
+    client([Client]) -->|POST / PUT / DELETE| ps[person-service]
+    subgraph person_db
+        p[(person)]
         o[(outbox)]
     end
-    ps -->|mesma transação| p
-    ps -->|mesma transação| o
-    o -.->|WAL: só commits| dbz[Debezium<br/>Kafka Connect<br/>+ EventRouter]
-    dbz -->|chave = aggregate_id<br/>headers id, type| t[[outbox.event.Pessoa]]
-    t --> cc[cadastro-consumer<br/>ACL]
-    cc -->|falha definitiva| dlt[[outbox.event.Pessoa.DLT]]
-    subgraph cadastro_db
-        pa[(participante)]
-        ep[(eventos_processados)]
+    ps -->|same transaction| p
+    ps -->|same transaction| o
+    o -.->|WAL: commits only| dbz[Debezium<br/>Kafka Connect<br/>+ EventRouter]
+    dbz -->|key = aggregate_id<br/>headers id, type| t[[outbox.event.Person]]
+    t --> rc[registry-consumer<br/>ACL]
+    rc -->|permanent failure| dlt[[outbox.event.Person.DLT]]
+    subgraph registry_db
+        pa[(participant)]
+        pe[(processed_events)]
     end
-    cc -->|mesma transação| pa
-    cc -->|mesma transação| ep
+    rc -->|same transaction| pa
+    rc -->|same transaction| pe
 
-    subgraph fase2 [Fase 2: legado]
-        l[(legado_db.tb_pes)] -.->|WAL| dbz2[Debezium<br/>sem EventRouter]
-        dbz2 --> tl[[legado.public.tb_pes]]
+    subgraph phase2 [Phase 2: legacy]
+        l[(legacy_db.tb_pes)] -.->|WAL| dbz2[Debezium<br/>no EventRouter]
+        dbz2 --> tl[[legacy.public.tb_pes]]
     end
-    tl --> cc
+    tl --> rc
 ```
 
-## Subir
+## Running it
 
-Você precisa de Docker (cerca de 6 GB de memória), `jq` e, só para os testes, um JDK 25. O Maven vem pelo wrapper.
+You need Docker (about 6 GB of memory), `jq` and, for the tests only, JDK 25. Maven comes through the wrapper.
 
 ```bash
 docker compose up -d --build --wait
-scripts/registrar-conector.sh        # registra connectors/outbox-connector.json
+scripts/register-connector.sh        # registers connectors/outbox-connector.json
 ```
 
-| O quê | Onde |
+| What | Where |
 |---|---|
-| **Painel ao vivo** | http://localhost:8084 |
+| **Live dashboard** | http://localhost:8084 |
 | Kafka UI | http://localhost:8080 |
-| pessoa-service | http://localhost:8081/pessoas |
-| cadastro-consumer (só health) | http://localhost:8082/actuator/health |
+| person-service | http://localhost:8081/people |
+| registry-consumer (health only) | http://localhost:8082/actuator/health |
 | Kafka Connect | http://localhost:8083/connectors |
-| PostgreSQL | `localhost:5432`, usuário e senha `postgres` |
+| PostgreSQL | `localhost:5432`, user and password `postgres` |
 
 ```bash
-docker compose logs -f cadastro-consumer   # RECEBIDA, PROCESSADA, DUPLICADA, FALHA, DLT
-./mvnw test                                # testes com Testcontainers
-docker compose down -v                     # apaga tudo, inclusive os dados
+docker compose logs -f registry-consumer   # RECEIVED, PROCESSED, DUPLICATE, FAILED, DLT
+./mvnw test                                # tests with Testcontainers
+docker compose down -v                     # removes everything, including data
 ```
 
-Os scripts em `infra/postgres` só rodam com o volume vazio. Se mudar algum, recrie com `down -v`.
+The scripts in `infra/postgres` only run on an empty volume. If you change one, recreate it with `down -v`.
 
-## Cenários
+## Scenarios
 
-Cada script executa o cenário, confere o resultado e termina com erro se a garantia não valer.
+Each script runs the scenario, checks the result and exits with an error if the guarantee does not hold. CI runs all of them on every push.
 
-| # | Comando | O que faz |
+| # | Command | What it does |
 |---|---|---|
-| 1 | `scripts/cenario-1-caminho-feliz.sh` | Cria, altera e remove uma pessoa, conferindo o `cadastro_db` a cada passo |
-| 2 | `scripts/cenario-2-rollback.sh` | Falha antes do commit. Nada em `pessoa`, `outbox` ou Kafka |
-| 3 | `scripts/cenario-3-consumidor-fora.sh` | Mata o consumidor, gera 20 eventos e sobe de novo |
-| 4 | `scripts/cenario-4-duplicidade.sh` | Volta o offset ao início e reentrega o tópico inteiro |
-| 5 | `scripts/cenario-5-mensagem-invalida.sh` | JSON quebrado e versão 99 vão para a DLT; a mensagem seguinte passa |
-| 6 | `scripts/cenario-6-ordenacao.sh` | 30 alterações na mesma pessoa, intercaladas com outra |
-| 7 | `scripts/cenario-7-debezium-parado.sh` | Para o Connect, gera eventos, **apaga a outbox** e sobe de novo |
-| 8 | `scripts/cenario-8-banco-consumidor-fora.sh` | Extra: banco do consumidor indisponível não manda mensagem boa para a DLT |
-| 9 | `scripts/cenario-9-legado.sh` | Fase 2: CDC direto de uma tabela |
+| 1 | `scripts/scenario-1-happy-path.sh` | Creates, updates and removes a person, checking `registry_db` at each step |
+| 2 | `scripts/scenario-2-rollback.sh` | Fails before commit. Nothing in `person`, `outbox` or Kafka |
+| 3 | `scripts/scenario-3-consumer-down.sh` | Kills the consumer, generates 20 events and brings it back |
+| 4 | `scripts/scenario-4-duplicates.sh` | Rewinds the offset to the start and redelivers the whole topic |
+| 5 | `scripts/scenario-5-invalid-message.sh` | Broken JSON and version 99 go to the DLT; the next message goes through |
+| 6 | `scripts/scenario-6-ordering.sh` | 30 updates to the same person, interleaved with another one |
+| 7 | `scripts/scenario-7-debezium-stopped.sh` | Stops Connect, generates events, **deletes the outbox** and starts it again |
+| 8 | `scripts/scenario-8-consumer-db-down.sh` | Extra: the consumer's database being down does not send good messages to the DLT |
+| 9 | `scripts/scenario-9-legacy.sh` | Phase 2: CDC straight from a table |
 
-`scripts/gerar-carga.sh 100` cria 100 pessoas e 200 eventos.
+`scripts/generate-load.sh 100` creates 100 people and 200 events.
 
-### Painel ao vivo
+### Live dashboard
 
-Abra http://localhost:8084 e rode qualquer cenário no terminal. O fluxograma mostra o que **foi observado**, não uma animação pronta: se a garantia falhar, a falha aparece.
+Open http://localhost:8084 and run any scenario in the terminal. The flow diagram shows what was **observed**, not a canned animation: if a guarantee breaks, the failure shows up.
 
-- Cada bolinha é uma mensagem real. Clique nela, ou na tabela, para ver caminho, headers e corpo.
-- Um nó com borda vermelha tracejada está parado. Os contadores (outbox, WAL retido, lag, DLT) são lidos a cada segundo.
-- **Velocidade** vai até 1/10. Em **Replay**, escolha uma execução anterior e reveja no seu ritmo.
-- Acima de 25 bolinhas simultâneas, a seta passa a mostrar só um contador (`×33`).
+- Each dot is a real message. Click it, or its row in the table, to see its path, headers and body.
+- A node with a dashed red border is stopped. The counters (outbox, retained WAL, lag, DLT) are read every second.
+- **Speed** goes down to 1/10. In **Replay**, pick a previous run and watch it at your own pace.
+- Above 25 simultaneous dots, an arrow shows only a counter (`×33`).
 
-| Fonte | O que fornece |
+| Source | What it provides |
 |---|---|
-| Logs de `pessoa-service` e `cadastro-consumer` | Commit, rollback e desfecho de cada mensagem |
-| Tópicos do Kafka, com `assign()` e sem grupo | Publicação, headers e corpo |
-| PostgreSQL (role `painel`, só leitura) e API do Kafka | Contadores |
-| `docker ps` | Quem está no ar |
-| `scripts/comum.sh` | Cenário e passo atual |
+| `person-service` and `registry-consumer` logs | Commit, rollback and the outcome of each message |
+| Kafka topics, via `assign()` and no group | Publication, headers and body |
+| PostgreSQL (read-only `dashboard` role) and the Kafka API | Counters |
+| `docker ps` | Who is up |
+| `scripts/common.sh` | Current scenario and step |
 
-Limites: o trecho WAL → Debezium é deduzido da chegada ao Kafka. O histórico fica em memória (5.000 eventos) e some ao reiniciar o painel.
+Limits: the WAL → Debezium hop is inferred from the arrival in Kafka. History is kept in memory (5,000 events) and is lost when the dashboard restarts.
 
-> **Segurança:** o painel monta o socket do Docker, o que equivale a controle total do Docker da máquina, mesmo com `:ro`. Por isso a porta só abre em `127.0.0.1`. Não leve isso para fora de uma POC local. Para ficar sem ele: `docker compose stop painel`. Os cenários funcionam igual.
+> **Security:** the dashboard mounts the Docker socket, which amounts to full control of the machine's Docker, even with `:ro`. That is why its port only listens on `127.0.0.1`. Do not take this beyond a local POC. To run without it: `docker compose stop dashboard`. The scenarios work the same.
 
-Se o seu volume do PostgreSQL é anterior ao painel, crie a role uma vez:
-`docker compose exec -T postgres psql -U postgres -f /docker-entrypoint-initdb.d/03-painel.sql`
-
-### À mão
+### By hand
 
 ```bash
-# 1. Caminho feliz
-curl -s localhost:8081/pessoas -H 'Content-Type: application/json' \
-  -d '{"cpf":"12345678901","nome":"João da Silva","email":"joao@x.com","telefone":"11 99999-0000"}'
-curl -s -X PUT localhost:8081/pessoas/<id> -H 'Content-Type: application/json' -d '{"nome":"João Souza"}'
-curl -s -X DELETE localhost:8081/pessoas/<id>
-docker compose exec postgres psql -U postgres cadastro_db -c 'select * from participante'
+# 1. Happy path
+curl -s localhost:8081/people -H 'Content-Type: application/json' \
+  -d '{"document":"12345678901","name":"John Smith","email":"john@x.com","phone":"11 99999-0000"}'
+curl -s -X PUT localhost:8081/people/<id> -H 'Content-Type: application/json' -d '{"name":"John Doe"}'
+curl -s -X DELETE localhost:8081/people/<id>
+docker compose exec postgres psql -U postgres registry_db -c 'select * from participant'
 
-# 2. Rollback (funciona também no PUT e no DELETE)
-curl -s 'localhost:8081/pessoas?simularFalha=true' -H 'Content-Type: application/json' \
-  -d '{"cpf":"99999999999","nome":"Nunca existiu"}'
-docker compose exec postgres psql -U postgres pessoa_db -c "select * from pessoa where cpf='99999999999'"
+# 2. Rollback (also works on PUT and DELETE)
+curl -s 'localhost:8081/people?simulateFailure=true' -H 'Content-Type: application/json' \
+  -d '{"document":"99999999999","name":"Never existed"}'
+docker compose exec postgres psql -U postgres person_db -c "select * from person where document='99999999999'"
 
-# 3. Consumidor fora do ar
-docker compose kill cadastro-consumer && scripts/gerar-carga.sh 10 && docker compose up -d cadastro-consumer
+# 3. Consumer down
+docker compose kill registry-consumer && scripts/generate-load.sh 10 && docker compose up -d registry-consumer
 
-# 4. Duplicidade (com o consumidor parado)
-docker compose stop cadastro-consumer
+# 4. Duplicates (with the consumer stopped)
+docker compose stop registry-consumer
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:19092 \
-  --group cadastro-consumer --topic outbox.event.Pessoa --reset-offsets --to-earliest --execute
-docker compose start cadastro-consumer
+  --group registry-consumer --topic outbox.event.Person --reset-offsets --to-earliest --execute
+docker compose start registry-consumer
 
-# 5. Mensagem inválida: na Kafka UI, "Produce Message" em outbox.event.Pessoa com qualquer texto
+# 5. Invalid message: in Kafka UI, "Produce Message" on outbox.event.Person with any text
 
-# 7. Debezium parado
-docker compose stop connect && scripts/gerar-carga.sh 5
+# 7. Debezium stopped
+docker compose stop connect && scripts/generate-load.sh 5
 docker compose exec postgres psql -U postgres -c 'select slot_name, active, restart_lsn from pg_replication_slots'
 docker compose start connect
 ```
 
-Para o cenário 6, altere a mesma pessoa várias vezes e filtre pelo id dela na Kafka UI: todas as mensagens estão na mesma partição, em ordem.
+For scenario 6, update the same person several times and filter by its id in Kafka UI: all its messages are in the same partition, in order.
 
-## O que esta POC prova
+## What this POC proves
 
-| Garantia | Cenários | Por que funciona |
+| Guarantee | Scenarios | Why it works |
 |---|---|---|
-| **Atomicidade na publicação** | 2 | Dado e evento estão na mesma transação, e a decodificação lógica só entrega transações commitadas. Não há escrita dupla (banco e broker) |
-| **Entrega pelo menos uma vez** | 3, 7, 8 | O slot retém o WAL até o Debezium confirmar. O consumidor só confirma o offset depois do commit no banco |
-| **Idempotência** | 4 | `event_id` é PK e é gravado na mesma transação que o dado. Entrega repetida vira efeito único |
-| **Ordem por chave** | 6 | Chave = `aggregate_id`, logo a mesma partição. O retry bloqueante não deixa a próxima mensagem passar na frente |
-| **Isolamento de falha** | 5, 8 | Mensagem intraduzível sai do caminho pela DLT; falha de infraestrutura espera |
-| **Autonomia entre serviços** | 1, 3, 7 | O produtor não depende de Kafka, e cada usuário só acessa o próprio banco |
+| **Atomic publication** | 2 | Data and event are in the same transaction, and logical decoding only delivers committed transactions. There is no dual write (database and broker) |
+| **At-least-once delivery** | 3, 7, 8 | The slot retains the WAL until Debezium confirms it. The consumer only commits the offset after the database commit |
+| **Idempotency** | 4 | `event_id` is the PK and is written in the same transaction as the data. A repeated delivery becomes a single effect |
+| **Per-key ordering** | 6 | Key = `aggregate_id`, therefore the same partition. Blocking retry does not let the next message jump ahead |
+| **Failure isolation** | 5, 8 | An untranslatable message is moved out of the way through the DLT; an infrastructure failure waits |
+| **Service autonomy** | 1, 3, 7 | The producer does not depend on Kafka, and each user can only access its own database |
 
-### O que ela não prova
+### What it does not prove
 
-- **Entrega exatamente uma vez.** O que existe é entrega repetível com efeito único.
-- **Alta disponibilidade.** Há um broker e um PostgreSQL. Failover do banco exige cuidado com o slot.
-- **Ordem depois da DLT.** As mensagens seguintes da mesma pessoa continuam. Como `PessoaAlterada` leva o estado completo, o próximo evento corrige o cadastro, mas reprocessar a DLT mais tarde pode aplicar um estado antigo. A proteção seria levar a versão do agregado no evento e ignorar versões menores.
+- **Exactly-once delivery.** What exists is repeatable delivery with a single effect.
+- **High availability.** There is one broker and one PostgreSQL. Database failover needs care with the slot.
+- **Ordering after the DLT.** Later messages for the same person keep flowing. Since `PersonUpdated` carries the full state, the next event fixes the record, but reprocessing the DLT later could apply an old state. The fix would be to carry the aggregate version in the event and ignore lower versions.
 
-## Decisões que valem entender
+## Decisions worth understanding
 
-**Limpeza da outbox.** Um job apaga as linhas com mais de 1 hora (`OUTBOX_RETENCAO`, `OUTBOX_INTERVALO`), sem consultar o Debezium. É seguro porque ele lê o WAL, não a tabela: o cenário 7 apaga tudo antes de ele voltar e nada se perde. A exceção é o período **antes do primeiro registro do conector**: ainda não há slot, e linha apagada é evento perdido. A publication só inclui `INSERT`, então os deletes nem chegam ao Debezium. Sem isso, o EventRouter também os descartaria. Para ver a limpeza em ação: `OUTBOX_RETENCAO=10s OUTBOX_INTERVALO=5s docker compose up -d pessoa-service`.
+**Outbox cleanup.** A job deletes rows older than 1 hour (`OUTBOX_RETENTION`, `OUTBOX_INTERVAL`) without asking Debezium. This is safe because Debezium reads the WAL, not the table: scenario 7 deletes everything before it comes back and nothing is lost. The exception is the window **before the connector is first registered**: there is no slot yet, and a deleted row is a lost event. The publication only includes `INSERT`, so the deletes never even reach Debezium. Without that, the EventRouter would drop them anyway. To watch the cleanup in action: `OUTBOX_RETENTION=10s OUTBOX_INTERVAL=5s docker compose up -d person-service`.
 
-**Heartbeat.** O WAL é da instância inteira, mas cada slot só avança com atividade no próprio banco. Sem heartbeat, um produtor ocioso faria o tráfego dos outros bancos acumular WAL. O conector emite `pg_logical_emit_message` a cada 10s, sem precisar de tabela.
+**Heartbeat.** The WAL belongs to the whole instance, but each slot only advances with activity in its own database. Without a heartbeat, an idle producer would let traffic from the other databases pile up WAL. The connector emits `pg_logical_emit_message` every 10s, no table needed.
 
-**Slot parado enche disco.** Com o Connect fora do ar, o WAL cresce sem limite. Em produção, monitore `pg_replication_slots` e avalie `max_slot_wal_keep_size`, que protege o disco ao custo de invalidar o slot.
+**A stalled slot fills the disk.** With Connect down, the WAL grows without bound. In production, monitor `pg_replication_slots` and consider `max_slot_wal_keep_size`, which protects the disk at the cost of invalidating the slot.
 
-**Destino das falhas** (`TratamentoDeErros.java`):
+**Where failures go** (`ErrorHandling.java`):
 
-| Falha | Tratamento |
+| Failure | Handling |
 |---|---|
-| Tradução ou versão não suportada | DLT imediata: repetir não muda o resultado |
-| Banco indisponível | Retry com backoff (até 30s), sem limite |
-| Inesperada | 3 retentativas com backoff e depois DLT |
+| Translation or unsupported version | DLT right away: retrying will not change the outcome |
+| Database unavailable | Retry with backoff (up to 30s), with no limit |
+| Unexpected | 3 retries with backoff, then DLT |
 
-**Versão do evento.** O campo `versao` está no corpo. O produtor emite v1; o consumidor aceita v1 e v2 (contatos em lista). Assim se evolui um contrato: primeiro o consumidor aprende a versão nova, depois o produtor a emite.
+**Event version.** The `version` field is in the body. The producer emits v1; the consumer accepts v1 and v2 (contacts as a list). That is how a contract evolves: first the consumer learns the new version, then the producer starts emitting it.
 
-**Retenção de `eventos_processados`.** A POC não expurga. Em produção, mantenha por mais tempo que a retenção do tópico.
+**Retention of `processed_events`.** The POC does not purge it. In production, keep it longer than the topic's retention.
 
-**Dados pessoais.** Os eventos levam CPF e contato, que ficam no Kafka até a retenção expirar, mesmo após a remoção. Em produção, avalie reduzir o payload ou criptografar por titular.
+**Personal data.** Events carry the document number and contact details, which stay in Kafka until retention expires, even after removal. In production, consider slimming the payload or encrypting per data subject.
 
-**Senhas** estão em texto puro por ser uma POC local.
+**Passwords** are in plain text because this is a local POC.
 
-## Fase 2: CDC de tabela e CDC de outbox
+## Phase 2: table CDC vs. outbox CDC
 
-`scripts/cenario-9-legado.sh` registra um segundo conector, que lê `legado_db.tb_pes` diretamente, como faríamos com um legado que não podemos alterar. A tradução está em `TradutorLegado.java`; compare com `TradutorEventoPessoa.java`.
+`scripts/scenario-9-legacy.sh` registers a second connector that reads `legacy_db.tb_pes` directly, as we would with a legacy system we cannot change. The translation lives in `LegacyTranslator.java`; compare it with `PersonEventTranslator.java`.
 
-| | CDC de outbox | CDC de tabela |
+| | Outbox CDC | Table CDC |
 |---|---|---|
-| O que chega | Fato de negócio (`PessoaAlterada`) | "Uma linha mudou" (`op`, `before`, `after`) |
-| Contrato | Explícito e versionado | O schema físico. Renomear uma coluna mandou a mensagem para a DLT |
-| Dono do significado | Produtor | Consumidor: a ACL precisa saber que `st_reg='I'` é exclusão |
-| Granularidade | Um evento por operação | Uma mensagem por linha tocada: 3 `UPDATE`s geraram 3 mensagens, mesmo o que não mudou nada |
-| Agregado em várias tabelas | Um evento completo | Uma mensagem por tabela, e o consumidor remonta |
-| Id do evento | UUID da outbox | Não existe; derivado de LSN + operação + chave |
-| Novo snapshot | Só o que restar na outbox | A tabela toda volta com LSN novo: reaplica (upsert), sem deduplicar |
-| Exclusão | Evento próprio | `DELETE` com só a PK no `before`, mais um tombstone |
-| Mudança no sistema de origem | Precisa gravar na outbox | Nenhuma no código |
-| Quando usar | Sistemas que você controla | Legado que não pode mudar, como etapa de transição |
+| What arrives | A business fact (`PersonUpdated`) | "A row changed" (`op`, `before`, `after`) |
+| Contract | Explicit and versioned | The physical schema. Renaming a column sent the message to the DLT |
+| Owner of the meaning | The producer | The consumer: the ACL must know that `st_reg='I'` means deletion |
+| Granularity | One event per operation | One message per row touched: 3 `UPDATE`s produced 3 messages, even the one that changed nothing |
+| Aggregate spread over tables | One complete event | One message per table, and the consumer reassembles it |
+| Event id | The outbox UUID | Does not exist; derived from LSN + operation + key |
+| New snapshot | Only what is left in the outbox | The whole table comes back with a new LSN: it is re-applied (upsert), not deduplicated |
+| Deletion | Its own event | `DELETE` with only the PK in `before`, plus a tombstone |
+| Change in the source system | Must write to the outbox | None in the code |
+| When to use | Systems you control | A legacy you cannot change, as a transition step |
 
-**Conclusão:** o CDC de tabela tira o custo do produtor e o transfere a cada consumidor. Se houver mais de um consumidor do legado, vale ter um único tradutor que publique eventos de domínio em um tópico próprio, para os demais não conhecerem `tb_pes`.
+**Conclusion:** table CDC removes the cost from the producer and hands it to every consumer. If there is more than one consumer of the legacy, it is worth having a single translator that publishes domain events to its own topic, so the others never need to know `tb_pes`.
 
-**No Oracle real** mudam o conector (LogMiner ou XStream), a posição (`scn` no lugar de `lsn`) e os pré-requisitos (ARCHIVELOG e supplemental logging). O SCN sozinho não identifica uma mudança, porque várias podem compartilhar o mesmo valor. Reavalie a chave de deduplicação antes de reaproveitar a regra desta POC.
+**On a real Oracle database** the connector changes (LogMiner or XStream), so does the position (`scn` instead of `lsn`) and the prerequisites (ARCHIVELOG and supplemental logging). The SCN alone does not identify a change, because several can share the same value. Revisit the deduplication key before reusing this POC's rule.
 
-## Versões
+## Versions
 
-Java 25, Spring Boot 4.1.3, PostgreSQL 16.16, Kafka 4.3.2 (KRaft), Debezium 3.7.1.Final e kafbat/kafka-ui 1.5.1. A UI é o fork mantido: a da provectuslabs não publica imagem desde abril de 2024.
+Java 25, Spring Boot 4.1.3, PostgreSQL 16.16, Kafka 4.3.2 (KRaft), Debezium 3.7.1.Final and kafbat/kafka-ui 1.5.1. The UI is the maintained fork: provectuslabs has not published an image since April 2024.
 
-## Licença
+## License
 
 [MIT](LICENSE)

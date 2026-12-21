@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outbox live</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header>
+  <div class="where">
+    <h1 id="scenario">Waiting for a scenario</h1>
+    <p id="step">Run, for example, scripts/scenario-1-happy-path.sh</p>
+  </div>
+  <div class="controls">
+    <span id="mode" role="status"></span>
+    <button id="pause">Pause</button>
+    <label>Speed
+      <select id="speed">
+        <option value="1">Real time</option>
+        <option value="0.5">1/2</option>
+        <option value="0.25">1/4</option>
+        <option value="0.1">1/10</option>
+      </select>
+    </label>
+    <label>Replay
+      <select id="replay"><option value="">Pick a run</option></select>
+    </label>
+    <button id="live">Go live</button>
+  </div>
+</header>
+
+<main>
+  <section class="flow" aria-label="Flow diagram">
+    <svg id="diagram" viewBox="0 0 1400 560" role="img" aria-label="Message flow between the components"></svg>
+    <ul class="legend">
+      <li><i class="ball transit">•</i> in transit</li>
+      <li><i class="ball processed">✓</i> processed</li>
+      <li><i class="ball duplicate">=</i> duplicate or ignored</li>
+      <li><i class="ball retry">↻</i> failed</li>
+      <li><i class="ball dlt">!</i> DLT</li>
+      <li><i class="ball rollback">✕</i> rollback</li>
+      <li class="note">×N on an arrow: grouped burst</li>
+    </ul>
+  </section>
+
+  <section class="columns">
+    <div class="card">
+      <h2>Scenario steps</h2>
+      <ol id="steps"></ol>
+    </div>
+    <div class="card">
+      <h2>Messages <small id="count"></small></h2>
+      <table>
+        <thead><tr><th>Outcome</th><th>Type</th><th>Key</th><th>Kafka position</th></tr></thead>
+        <tbody id="messages"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Detail</h2>
+      <div id="detail"><p class="empty">Click a message to see its path, headers and body.</p></div>
+    </div>
+  </section>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

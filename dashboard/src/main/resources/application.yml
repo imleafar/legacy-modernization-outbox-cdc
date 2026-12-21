@@ -1,0 +1,22 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: dashboard
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true   # the browser always checks whether the page changed
+  task:
+    scheduling:
+      pool:
+        size: 4   # a slow collection (broker or database down) does not delay the others
+
+dashboard:
+  project: ${COMPOSE_PROJECT:outbox-poc}
+  kafka: ${KAFKA_SERVERS:kafka:19092}
+  postgres: ${POSTGRES_HOST:postgres:5432}
+  consumer-group: registry-consumer
+  topics: outbox.event.Person,legacy.public.tb_pes
