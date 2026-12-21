@@ -1,6 +1,6 @@
 # Modernizando um legado sem desligá-lo: Transactional Outbox + CDC com Debezium e Kafka
 
-![Java 25](https://img.shields.io/badge/Java-25-orange) ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F) ![Kafka](https://img.shields.io/badge/Kafka-4.3%20KRaft-231F20) ![Debezium](https://img.shields.io/badge/Debezium-3.7-91D443) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
+[![CI](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml/badge.svg)](https://github.com/imleafar/legacy-modernization-outbox-cdc/actions/workflows/ci.yml) ![Java 25](https://img.shields.io/badge/Java-25-orange) ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F) ![Kafka](https://img.shields.io/badge/Kafka-4.3%20KRaft-231F20) ![Debezium](https://img.shields.io/badge/Debezium-3.7-91D443) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)
 
 ## O desafio
 
