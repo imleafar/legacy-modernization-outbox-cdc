@@ -7,8 +7,11 @@ spring:
   web:
     resources:
       cache:
+        # The jar stamps every file with the same date (1980), so Last-Modified would answer
+        # "not modified" forever and the browser would keep an old page after a rebuild.
+        use-last-modified: false
         cachecontrol:
-          no-cache: true   # the browser always checks whether the page changed
+          no-cache: true   # with no validator, the browser always fetches the page again
   task:
     scheduling:
       pool:
