@@ -34,6 +34,35 @@ This project is my hands-on answer to those questions: a complete Docker environ
 3. **Build the new system the right way.** `person-service` writes the data and the event **in the same transaction** (Transactional Outbox). Debezium publishes from the outbox, with an explicit, versioned contract.
 4. **Switch the legacy off once nobody depends on it.** Since the consumer already accepts both sources with the same guarantees (idempotency, ordering, DLT), changing the source is a business decision, not a risky migration.
 
+## Why not just publish to a queue?
+
+The simplest way to modernize would be to make both applications, the legacy and the new one, talk only through a queue: each one saves to its own database and then publishes a message. No Debezium, no Kafka Connect, no replication slots.
+
+The problem is that this is a **dual write**: two separate systems (database and broker) with no shared transaction. Any crash or error between the two steps leaves them disagreeing:
+
+| What happens | Result |
+|---|---|
+| Message published, then the database transaction fails or rolls back | A **phantom event**: consumers act on something that never happened |
+| Database commits, then publishing fails (broker down, timeout, process killed) | A **lost event**: consumers never find out |
+| Publishing inside the transaction, before the commit | Still a phantom event if the commit fails, and the transaction now waits on the broker |
+
+To live with that you would have to handle the inconsistency yourself: retries, reconciliation jobs comparing both sides, compensating messages. And on the legacy side, publishing to a queue means changing code nobody is allowed to touch.
+
+**CDC removes the gap.** The event is only read from the WAL after the commit, so it exists if and only if the data exists:
+
+- with the **outbox**, the new service writes data and event in one local transaction;
+- with **table CDC**, the legacy publishes changes without a single line of new code.
+
+**The price is infrastructure.** Someone has to run and monitor Kafka Connect and Debezium, enable logical replication (`wal_level=logical`), watch replication slots so a stalled one does not fill the disk, and handle connector failover. That is real operational complexity, and it is why it pays off mostly when losing or inventing an event is unacceptable. If an occasional inconsistency is tolerable and easy to fix, the plain queue may be the right call.
+
+| | Queue only (dual write) | Outbox / table CDC |
+|---|---|---|
+| Consistency between data and event | Not guaranteed: you handle the gaps | Guaranteed: only committed changes are published |
+| Change to the legacy code | Required (it must publish) | None (table CDC) |
+| Infrastructure | Broker only | Broker + Kafka Connect + Debezium + logical replication |
+| Operational effort | Low | Higher: slots, WAL retention, connectors |
+| Good fit | Inconsistency is tolerable or cheap to repair | Every event must match the database |
+
 ## What I learned
 
 - **Dual write is the bug that never shows up in a unit test.** Outbox + CDC removes the problem at the root: PostgreSQL logical decoding only delivers what was committed.
